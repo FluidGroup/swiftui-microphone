@@ -30,14 +30,18 @@ struct Recorder: View {
 }
 ```
 
-Add the `Microphone` product to an iOS 18+ app and set `NSMicrophoneUsageDescription`.
+Add the `Microphone` product to an iOS 18+ or macOS 15+ app and set `NSMicrophoneUsageDescription`.
 Access is requested on the first recording attempt, not when the view appears. No capture
 handler (or `.onAudioCapture(isEnabled: false)`) means new recordings cannot start.
 
 For custom controls, read `mic.status` and call `startRecording()`, `stopRecording()`,
-or `cancelRecording()` on the proxy. Stopping or reaching `maximumDuration` delivers
-one mono, 16 kHz, 16-bit PCM WAV on the main actor. An unfinished recording is discarded
-on cancellation, interruption, backgrounding, or when the container leaves the screen.
+or `cancelRecording()` on the proxy. By default, stopping or reaching `maximumDuration` delivers
+one mono, 16 kHz, 16-bit PCM WAV on the main actor. Pass `format: .aac()` for MPEG-4 AAC (`.m4a`),
+`meteringInterval:` to observe live duration and loudness through `mic.meter` (plus `recording.meterSamples`),
+`interruptionBehavior: .finish` to deliver partial recordings on interruption, and
+`enablesInputSelection: true` on iOS to expose available microphones (`mic.availableInputs`) and
+stereo channel modes (`mic.availableChannelModes`). An unfinished recording is discarded
+on cancellation, interruption (with `.cancel`), backgrounding, or when the container leaves the screen.
 
 The file at `recording.url` is valid for the duration of the async capture action.
 Retain the `MicrophoneRecording` to keep the temporary file longer, or copy it for permanent storage.
