@@ -68,8 +68,13 @@ public struct Microphone<Content: View>: View {
           }
         )
       )
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
         guard enablesInputSelection else {
+          return
+        }
+        if let rawReason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+          AVAudioSession.RouteChangeReason(rawValue: rawReason) == .categoryChange
+        {
           return
         }
         session.scheduleAudioInputRefresh(
