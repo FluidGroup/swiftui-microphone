@@ -76,6 +76,21 @@ struct RecordingSessionTests {
     }
   }
 
+  @Test func invalidMeteringIntervalFailsBeforeRequestingPermission() {
+    let session = RecordingSession {
+      Issue.record("Unexpected permission request")
+      return false
+    }
+    session.isVisible = true
+    let mic = MicrophoneProxy(session: session, meteringInterval: 0) { _ in }
+    mic.startRecording()
+
+    guard case .failed = mic.status else {
+      Issue.record("Expected an invalid-metering-interval failure")
+      return
+    }
+  }
+
   @Test func recordingOwnsItsTemporaryFile() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try Data([1]).write(to: url)
