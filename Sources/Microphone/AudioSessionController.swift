@@ -288,7 +288,8 @@ final class AudioSessionController: Sendable {
     restore previous: SavedAudioSessionCategory? = nil
   ) async -> TimeInterval {
     (try? await perform {
-      let finalDuration = recorder.currentTime
+      let currentTime = recorder.currentTime
+      let fileURL = recorder.url
       recorder.delegate = nil
       recorder.stop()
       if deactivateSession {
@@ -300,7 +301,7 @@ final class AudioSessionController: Sendable {
       } else if let previous {
         Self.restoreCategory(previous, on: AVAudioSession.sharedInstance())
       }
-      return finalDuration
+      return Self.resolvedDuration(currentTime: currentTime, fileURL: fileURL)
     }) ?? 0
   }
 
@@ -328,13 +329,30 @@ final class AudioSessionController: Sendable {
     deactivateSession: Bool
   ) async -> TimeInterval {
     (try? await perform {
-      let finalDuration = recorder.currentTime
+      let currentTime = recorder.currentTime
+      let fileURL = recorder.url
       recorder.delegate = nil
       recorder.stop()
-      return finalDuration
+      return Self.resolvedDuration(currentTime: currentTime, fileURL: fileURL)
     }) ?? 0
   }
   #endif
+
+  private static func resolvedDuration(
+    currentTime: TimeInterval,
+    fileURL: URL
+  ) -> TimeInterval {
+    if currentTime > 0 {
+      return currentTime
+    }
+    guard
+      let audioFile = try? AVAudioFile(forReading: fileURL),
+      audioFile.fileFormat.sampleRate > 0
+    else {
+      return 0
+    }
+    return Double(audioFile.length) / audioFile.fileFormat.sampleRate
+  }
 
   private func perform<Output: Sendable>(
     _ operation: @escaping @Sendable () throws -> Output
