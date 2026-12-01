@@ -3,16 +3,25 @@ import Foundation
 import Observation
 
 /// Output encoding for a `Microphone` recording.
-public enum MicrophoneFormat: Equatable, Sendable {
+public struct MicrophoneFormat: Equatable, Sendable {
+
+  private enum Storage: Equatable, Sendable {
+    case wav
+    case aac(sampleRate: Double)
+  }
+
+  private let storage: Storage
 
   /// Mono 16 kHz, 16-bit Linear PCM WAV (`.wav`).
-  case wav
+  public static let wav = Self(storage: .wav)
 
   /// MPEG-4 AAC (`.m4a`).
-  case aac(sampleRate: Double = 44_100)
+  public static func aac(sampleRate: Double = 44_100) -> Self {
+    Self(storage: .aac(sampleRate: sampleRate))
+  }
 
   var fileExtension: String {
-    switch self {
+    switch storage {
     case .wav:
       return "wav"
     case .aac:
@@ -21,7 +30,7 @@ public enum MicrophoneFormat: Equatable, Sendable {
   }
 
   var supportsStereo: Bool {
-    switch self {
+    switch storage {
     case .wav:
       return false
     case .aac:
@@ -30,7 +39,7 @@ public enum MicrophoneFormat: Equatable, Sendable {
   }
 
   func recorderSettings(channelCount: Int) -> [String: Any] {
-    switch self {
+    switch storage {
     case .wav:
       return [
         AVFormatIDKey: kAudioFormatLinearPCM,
