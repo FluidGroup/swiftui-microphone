@@ -80,7 +80,7 @@ struct SavedAudioSessionCategory: Sendable, Equatable {
 /// Serializes potentially blocking `AVAudioSession` and `AVAudioRecorder` calls off `MainActor`.
 final class AudioSessionController: Sendable {
 
-  private let queue = DispatchQueue(
+  private static let queue = DispatchQueue(
     label: "app.fluidgroup.microphone.session",
     qos: .userInitiated
   )
@@ -358,7 +358,7 @@ final class AudioSessionController: Sendable {
     _ operation: @escaping @Sendable () throws -> Output
   ) async throws -> Output {
     try await withCheckedThrowingContinuation { continuation in
-      queue.async {
+      Self.queue.async {
         do {
           continuation.resume(returning: try operation())
         } catch {
