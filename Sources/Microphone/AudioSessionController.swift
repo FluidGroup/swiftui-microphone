@@ -36,6 +36,19 @@ struct AudioSessionSnapshot: Sendable, Equatable {
   let availableInputs: [MicrophoneInput]
   let selection: MicrophoneInputSelection
   let resolvedInput: MicrophoneInput?
+  let previousCategory: SavedAudioSessionCategory?
+
+  init(
+    availableInputs: [MicrophoneInput],
+    selection: MicrophoneInputSelection,
+    resolvedInput: MicrophoneInput?,
+    previousCategory: SavedAudioSessionCategory? = nil
+  ) {
+    self.availableInputs = availableInputs
+    self.selection = selection
+    self.resolvedInput = resolvedInput
+    self.previousCategory = previousCategory
+  }
 }
 
 private struct AudioInputRouteRequest: Sendable {
@@ -43,16 +56,20 @@ private struct AudioInputRouteRequest: Sendable {
   let selection: MicrophoneInputSelection
   let requestedInput: MicrophoneInput?
 
-  func snapshot(resolvedInput: MicrophoneInput?) -> AudioSessionSnapshot {
+  func snapshot(
+    resolvedInput: MicrophoneInput?,
+    previousCategory: SavedAudioSessionCategory? = nil
+  ) -> AudioSessionSnapshot {
     AudioSessionSnapshot(
       availableInputs: availableInputs,
       selection: selection,
-      resolvedInput: resolvedInput
+      resolvedInput: resolvedInput,
+      previousCategory: previousCategory
     )
   }
 }
 
-struct SavedAudioSessionCategory: Sendable {
+struct SavedAudioSessionCategory: Sendable, Equatable {
   let category: AVAudioSession.Category
   let mode: AVAudioSession.Mode
   let policy: AVAudioSession.RouteSharingPolicy
@@ -82,7 +99,10 @@ final class AudioSessionController: Sendable {
   ) async throws -> AudioSessionSnapshot {
     try await perform {
       let session = AVAudioSession.sharedInstance()
-      try Self.configureForRecordingIfNeeded(session, enablesInputSelection: true)
+      let previous = try Self.configureForRecordingIfNeeded(
+        session,
+        enablesInputSelection: true
+      )
       let request = Self.makeInputRouteRequest(from: session, selection: selection)
       if applyingPreferredInput {
         Self.applyPreferredInput(request, to: session, forceRequest: false)
@@ -91,7 +111,10 @@ final class AudioSessionController: Sendable {
         applyingPreferredInput
         ? Self.currentInput(from: request, session: session)
         : request.requestedInput
-      return request.snapshot(resolvedInput: resolvedInput)
+      return request.snapshot(
+        resolvedInput: resolvedInput,
+        previousCategory: previous
+      )
     }
   }
 
@@ -108,16 +131,11 @@ final class AudioSessionController: Sendable {
   ) async throws -> AudioRecordingStartResult {
     let setup = try await perform {
       let session = AVAudioSession.sharedInstance()
-      let previous = SavedAudioSessionCategory(
-        category: session.category,
-        mode: session.mode,
-        policy: session.routeSharingPolicy,
-        options: session.categoryOptions
-      )
+      var previous: SavedAudioSessionCategory?
       var didActivateSession = false
 
       do {
-        try Self.configureForRecordingIfNeeded(
+        previous = try Self.configureForRecordingIfNeeded(
           session,
           enablesInputSelection: enablesInputSelection
         )
@@ -136,8 +154,12 @@ final class AudioSessionController: Sendable {
         }
       } catch {
         if didActivateSession {
-          Self.deactivate(session, restore: enablesInputSelection ? nil : previous)
-        } else if !enablesInputSelection {
+          Self.deactivate(
+            session,
+            resetPreferredInput: enablesInputSelection,
+            restore: previous
+          )
+        } else if let previous {
           Self.restoreCategory(previous, on: session)
         }
         throw error
@@ -205,7 +227,7 @@ final class AudioSessionController: Sendable {
         recorder: recorder,
         sessionSnapshot: snapshot,
         channelMode: resolvedChannelMode,
-        previousCategory: enablesInputSelection ? nil : previousCategory
+        previousCategory: previousCategory
       )
     } catch {
       let recorderToStop = startedRecorder
@@ -214,7 +236,8 @@ final class AudioSessionController: Sendable {
         recorderToStop?.stop()
         Self.deactivate(
           AVAudioSession.sharedInstance(),
-          restore: enablesInputSelection ? nil : previousCategory
+          resetPreferredInput: enablesInputSelection,
+          restore: previousCategory
         )
       }
       throw error
@@ -265,6 +288,7 @@ final class AudioSessionController: Sendable {
   func stopRecording(
     _ recorder: AVAudioRecorder,
     deactivateSession: Bool,
+    resetPreferredInput: Bool = false,
     restore previous: SavedAudioSessionCategory? = nil
   ) async -> TimeInterval {
     (try? await perform {
@@ -272,15 +296,34 @@ final class AudioSessionController: Sendable {
       recorder.delegate = nil
       recorder.stop()
       if deactivateSession {
-        Self.deactivate(AVAudioSession.sharedInstance(), restore: previous)
+        Self.deactivate(
+          AVAudioSession.sharedInstance(),
+          resetPreferredInput: resetPreferredInput,
+          restore: previous
+        )
+      } else if let previous {
+        Self.restoreCategory(previous, on: AVAudioSession.sharedInstance())
       }
       return finalDuration
     }) ?? 0
   }
 
-  func deactivateSession(restore previous: SavedAudioSessionCategory? = nil) async {
+  func deactivateSession(
+    resetPreferredInput: Bool = false,
+    restore previous: SavedAudioSessionCategory? = nil
+  ) async {
     _ = try? await perform {
-      Self.deactivate(AVAudioSession.sharedInstance(), restore: previous)
+      Self.deactivate(
+        AVAudioSession.sharedInstance(),
+        resetPreferredInput: resetPreferredInput,
+        restore: previous
+      )
+    }
+  }
+
+  func restoreCategory(_ previous: SavedAudioSessionCategory) async {
+    _ = try? await perform {
+      Self.restoreCategory(previous, on: AVAudioSession.sharedInstance())
     }
   }
   #else
@@ -418,7 +461,7 @@ final class AudioSessionController: Sendable {
   private static func configureForRecordingIfNeeded(
     _ session: AVAudioSession,
     enablesInputSelection: Bool
-  ) throws {
+  ) throws -> SavedAudioSessionCategory? {
     var options: AVAudioSession.CategoryOptions = []
     if enablesInputSelection {
       options.insert(.allowBluetoothHFP)
@@ -431,9 +474,16 @@ final class AudioSessionController: Sendable {
         || session.mode != .default
         || session.categoryOptions != options
     else {
-      return
+      return nil
     }
+    let previous = SavedAudioSessionCategory(
+      category: session.category,
+      mode: session.mode,
+      policy: session.routeSharingPolicy,
+      options: session.categoryOptions
+    )
     try session.setCategory(.record, mode: .default, options: options)
+    return previous
   }
 
   private static func makeInputRouteRequest(
@@ -518,9 +568,10 @@ final class AudioSessionController: Sendable {
 
   private static func deactivate(
     _ session: AVAudioSession,
+    resetPreferredInput: Bool,
     restore previous: SavedAudioSessionCategory?
   ) {
-    if let preferredInput = session.preferredInput {
+    if resetPreferredInput, let preferredInput = session.preferredInput {
       if preferredInput.preferredDataSource != nil {
         try? preferredInput.setPreferredDataSource(nil)
       }

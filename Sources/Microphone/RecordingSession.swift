@@ -34,6 +34,7 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
   @ObservationIgnored private var receive: (@MainActor (MicrophoneRecording) async -> Void)?
   @ObservationIgnored private var activeInterruptionBehavior: MicrophoneInterruptionBehavior = .cancel
   #if os(iOS)
+  @ObservationIgnored private var activeEnablesInputSelection = false
   @ObservationIgnored private var previousCategory: SavedAudioSessionCategory?
   #endif
   @ObservationIgnored private let permission: @MainActor () async -> Bool
@@ -108,6 +109,13 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
         applyingPreferredInput: status == .recording
       )
       try Task.checkCancellation()
+      if previousCategory == nil, let saved = snapshot.previousCategory {
+        previousCategory = saved
+      }
+      if !isVisible {
+        restoreSavedCategoryIfIdle()
+        return
+      }
       applyAudioSessionSnapshot(snapshot, format: format)
     } catch is CancellationError {
       return
@@ -140,6 +148,9 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
     }
 
     activeInterruptionBehavior = interruptionBehavior
+    #if os(iOS)
+    activeEnablesInputSelection = enablesInputSelection
+    #endif
     status = .requestingPermission
     startTask = Task {
       let granted = await permission()
@@ -198,10 +209,13 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
             Self.owner = nil
           }
           #if os(iOS)
+          let saved = previousCategory ?? startResult.previousCategory
+          previousCategory = nil
           _ = await controller.stopRecording(
             startResult.recorder,
             deactivateSession: isOwner,
-            restore: startResult.previousCategory
+            resetPreferredInput: enablesInputSelection,
+            restore: saved
           )
           #else
           _ = await controller.stopRecording(
@@ -216,7 +230,9 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
         }
 
         #if os(iOS)
-        self.previousCategory = startResult.previousCategory
+        if self.previousCategory == nil, let saved = startResult.previousCategory {
+          self.previousCategory = saved
+        }
         if enablesInputSelection {
           applyAudioSessionSnapshot(startResult.sessionSnapshot, format: format)
           channelMode = startResult.channelMode
@@ -262,6 +278,26 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
     finish(.idle, deliver: false)
   }
 
+  func disappear() {
+    isVisible = false
+    cancel()
+    #if os(iOS)
+    restoreSavedCategoryIfIdle()
+    #endif
+  }
+
+  #if os(iOS)
+  private func restoreSavedCategoryIfIdle() {
+    guard recorder == nil, stopTask == nil, let saved = previousCategory else {
+      return
+    }
+    previousCategory = nil
+    Task {
+      await controller.restoreCategory(saved)
+    }
+  }
+  #endif
+
   func interrupt() {
     guard status == .recording || status == .requestingPermission else {
       return
@@ -292,6 +328,7 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
     let isOwner = Self.owner === self
     #if os(iOS)
     let savedCategory = previousCategory
+    let resetPreferredInput = activeEnablesInputSelection
     previousCategory = nil
     #endif
 
@@ -308,7 +345,18 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
       if isOwner {
         #if os(iOS)
         Task {
-          await controller.deactivateSession(restore: savedCategory)
+          await controller.deactivateSession(
+            resetPreferredInput: resetPreferredInput,
+            restore: savedCategory
+          )
+        }
+        #endif
+      } else {
+        #if os(iOS)
+        if let savedCategory {
+          Task {
+            await controller.restoreCategory(savedCategory)
+          }
         }
         #endif
       }
@@ -323,6 +371,7 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
       let finalDuration = await controller.stopRecording(
         currentRecorder,
         deactivateSession: isOwner,
+        resetPreferredInput: resetPreferredInput,
         restore: savedCategory
       )
       #else

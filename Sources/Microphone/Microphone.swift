@@ -104,8 +104,7 @@ public struct Microphone<Content: View>: View {
     }
     .onAppear { session.isVisible = true }
     .onDisappear {
-      session.isVisible = false
-      session.cancel()
+      session.disappear()
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .background {
