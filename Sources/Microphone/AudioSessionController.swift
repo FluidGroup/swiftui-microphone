@@ -90,7 +90,6 @@ final class AudioSessionController: Sendable {
     maximumAttempts: 30
   )
   private static let routeConfirmationInterval: Duration = .milliseconds(50)
-  private static let recorderRouteStabilizationDelay: Duration = .milliseconds(100)
   private static let stereoInputConfirmationAttempts = 10
 
   func refresh(
@@ -194,8 +193,8 @@ final class AudioSessionController: Sendable {
       }
 
       let channelCount = format.supportsStereo ? resolvedChannelMode.channelCount : 1
-      let recorder = try await perform {
-        try Self.makeRecorder(
+      let (recorder, snapshot) = try await perform {
+        let recorder = try Self.makeRecorder(
           fileURL: fileURL,
           format: format,
           channelCount: channelCount,
@@ -203,25 +202,22 @@ final class AudioSessionController: Sendable {
           meteringEnabled: meteringEnabled,
           delegate: delegate
         )
-      }
-      startedRecorder = recorder
-
-      let snapshot: AudioSessionSnapshot
-      if let routeRequest {
-        try await Task.sleep(for: Self.recorderRouteStabilizationDelay)
-        snapshot = try await perform {
+        let snapshot: AudioSessionSnapshot
+        if let routeRequest {
           let session = AVAudioSession.sharedInstance()
-          return routeRequest.snapshot(
+          snapshot = routeRequest.snapshot(
             resolvedInput: Self.currentInput(from: routeRequest, session: session)
           )
+        } else {
+          snapshot = AudioSessionSnapshot(
+            availableInputs: [],
+            selection: selection,
+            resolvedInput: nil
+          )
         }
-      } else {
-        snapshot = AudioSessionSnapshot(
-          availableInputs: [],
-          selection: selection,
-          resolvedInput: nil
-        )
+        return (recorder, snapshot)
       }
+      startedRecorder = recorder
 
       return AudioRecordingStartResult(
         recorder: recorder,

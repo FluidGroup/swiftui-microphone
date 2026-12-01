@@ -244,6 +244,12 @@ final class RecordingSession: NSObject, AVAudioRecorderDelegate {
         self.startTask = nil
         self.status = .recording
 
+        #if os(iOS)
+        if enablesInputSelection {
+          scheduleAudioInputRefresh(format: format, reportingErrors: false)
+        }
+        #endif
+
         if let meteringInterval {
           startPolling(interval: meteringInterval)
         }
