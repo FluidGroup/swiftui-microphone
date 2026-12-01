@@ -30,7 +30,8 @@ struct Recorder: View {
 }
 ```
 
-Add the `Microphone` product to an iOS 18+ or macOS 15+ app and set `NSMicrophoneUsageDescription`.
+Add the `Microphone` product to an iOS 18+ or macOS 15+ app and set `NSMicrophoneUsageDescription`
+(plus the `com.apple.security.device.audio-input` entitlement in sandboxed macOS apps).
 Access is requested on the first recording attempt, not when the view appears. No capture
 handler (or `.onAudioCapture(isEnabled: false)`) means new recordings cannot start.
 
